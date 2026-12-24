@@ -1,37 +1,60 @@
 name: Build jar
+
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
-          distribution: temurin
           java-version: '21'
-      - name: Unpack
+          distribution: 'temurin'
+
+      - name: Unpack zip if needed
         run: |
-          if [ ! -f gradlew ]; then
-            unzip -q "$(ls -- *.zip | head -n 1)"
-            dir=$(dirname "$(find . -maxdepth 3 -name gradlew | head -n 1)")
-          else
-            dir=.
+          if [ ! -f "./unboundfist/gradlew" ] && [ ! -f "./gradlew" ]; then
+            if ls *.zip 1> /dev/null 2>&1; then
+              unzip -o "*.zip"
+            fi
           fi
-          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
-      - name: Build
-        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Build Mod JAR
+        working-directory: ./unboundfist
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew --console=plain jar > out.txt 2>&1
-          code=$?
-          grep -E "error:|Could not|went wrong|BUILD" out.txt | head -n 120 > errors.txt
-          { echo '```'; cat errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ./gradlew --console=plain build > out.txt 2>&1
+          code=\$?
+          grep -A 3 -E "error:|Could not|went wrong|BUILD" out.txt | head -n 200 > errors.txt
+          {
+            echo '```text'
+            cat errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit $code
-      - uses: actions/upload-artifact@v4
-        if: success()
+
+      - name: Upload Build Logs (even if failed)
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: unboundfist-jar
-          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
+          name: build-logs
+          path: unboundfist/out.txt
+
+      - name: Upload Compiled JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnboundFist-Mod-JAR
+          path: |
+            unboundfist/build/libs/*.jar
+            !unboundfist/build/libs/*-sources.jar
+            !unboundfist/build/libs/*-dev.jar
