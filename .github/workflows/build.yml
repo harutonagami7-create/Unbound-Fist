@@ -100,7 +100,7 @@ jobs:
           chmod +x gradlew
           set +e
           ./gradlew --console=plain build > out.txt 2>&1
-          code=\$?
+          code=$?
           grep -A 3 -E "error:|Could not|went wrong|BUILD" out.txt | head -n 200 > errors.txt
           {
             echo '```text'
