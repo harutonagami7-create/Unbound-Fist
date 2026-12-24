@@ -27,6 +27,73 @@ jobs:
             fi
           fi
 
+      - name: Auto-Fix 1.21.1 Compilation Errors
+        working-directory: ./unboundfist
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
+
+          def patch(rel_path, fn):
+              p = Path(rel_path)
+              if p.exists():
+                  txt = p.read_text(encoding="utf-8")
+                  new_txt = fn(txt)
+                  if new_txt != txt:
+                      p.write_text(new_txt, encoding="utf-8")
+                      print(f"Patched: {rel_path}")
+
+          # 1. HeroSettingHandler.java: java.util.function.FloatConsumer doesn't exist in standard Java
+          patch("src/main/java/com/unboundfist/mod/net/HeroSettingHandler.java", lambda s:
+              s.replace("java.util.function.FloatConsumer", "FloatConsumer")
+               .replace("import net.minecraft.server.level.ServerPlayer;",
+                        "import net.minecraft.server.level.ServerPlayer;\nimport it.unimi.dsi.fastutil.floats.FloatConsumer;")
+          )
+
+          # 2. TerrainSlabRenderer.java: OverlayTexture is in .texture package
+          patch("src/main/java/com/unboundfist/client/fx/script/TerrainSlabRenderer.java", lambda s:
+              s.replace("import net.minecraft.client.renderer.OverlayTexture;",
+                        "import net.minecraft.client.renderer.texture.OverlayTexture;")
+          )
+
+          # 3. VillagerDiscounts.java: ItemStack uses getCount() instead of count()
+          patch("src/main/java/com/unboundfist/mod/flavor/VillagerDiscounts.java", lambda s:
+              s.replace("offer.getBaseCostA().count()", "offer.getBaseCostA().getCount()")
+          )
+
+          # 4 & 5. TechniqueRunner & HeroService: NeoForge 1.21.1 Registry uses get(id) instead of getValue(id)
+          for f in [
+              "src/main/java/com/unboundfist/mod/technique/TechniqueRunner.java",
+              "src/main/java/com/unboundfist/mod/hero/HeroService.java",
+          ]:
+              patch(f, lambda s: s.replace("ModRegistries.techniques().getValue(id)", "ModRegistries.techniques().get(id)"))
+
+          # 6. AfterimageRenderer.java: 1.21.1 uses getSkin().texture()
+          patch("src/main/java/com/unboundfist/client/anim/AfterimageRenderer.java", lambda s:
+              s.replace("player.getSkinTextureLocation()", "player.getSkin().texture()")
+          )
+
+          # 7. FirstPersonFist.java: 1.21.1 uses getSkin().model()
+          patch("src/main/java/com/unboundfist/client/anim/FirstPersonFist.java", lambda s:
+              s.replace("getSkinMap().get(acp.getModelName())", "getSkinMap().get(acp.getSkin().model())")
+          )
+
+          # 8. SoundLayers.java: stopped is private in AbstractTickableSoundInstance
+          patch("src/main/java/com/unboundfist/client/fx/SoundLayers.java", lambda s:
+              s.replace("if (this.stopped)", "if (this.isStopped())")
+          )
+
+          # 9. FxRenderTypes.java: cannot hide public RenderType.translucent() with package-private method
+          patch("src/main/java/com/unboundfist/client/fx/FxRenderTypes.java", lambda s:
+              s.replace("static RenderType translucent()", "public static RenderType translucent()")
+          )
+
+          # 10. DebrisShardParticle.java: spin cannot be final if modified in tick()
+          patch("src/main/java/com/unboundfist/client/fx/particle/DebrisShardParticle.java", lambda s:
+              re.sub(r"\bfinal\s+(float\s+spin\b)", r"\1", s)
+          )
+          EOF
+
       - name: Build Mod JAR
         working-directory: ./unboundfist
         run: |
