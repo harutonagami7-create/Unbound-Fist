@@ -1,127 +1,33 @@
-name: Build jar
-
+name: Build One Punch mod
 on:
   push:
-    branches: [ main ]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - name: Unzip the project
+        run: unzip -o -q onepunch.zip -d work
+      - uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '21'
-          distribution: 'temurin'
-
-      - name: Unpack zip if needed
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Build the jar
+        working-directory: work/onepunch
         run: |
-          if [ ! -f "./unboundfist/gradlew" ] && [ ! -f "./gradlew" ]; then
-            if ls *.zip 1> /dev/null 2>&1; then
-              unzip -o "*.zip"
-            fi
-          fi
-
-      - name: Auto-Fix 1.21.1 Compilation Errors
-        working-directory: ./unboundfist
-        run: |
-          python3 - << 'EOF'
-          from pathlib import Path
-          import re
-
-          def patch(rel_path, fn):
-              p = Path(rel_path)
-              if p.exists():
-                  txt = p.read_text(encoding="utf-8")
-                  new_txt = fn(txt)
-                  if new_txt != txt:
-                      p.write_text(new_txt, encoding="utf-8")
-                      print(f"Patched: {rel_path}")
-
-          # 1. HeroSettingHandler.java: java.util.function.FloatConsumer doesn't exist in standard Java
-          patch("src/main/java/com/unboundfist/mod/net/HeroSettingHandler.java", lambda s:
-              s.replace("java.util.function.FloatConsumer", "FloatConsumer")
-               .replace("import net.minecraft.server.level.ServerPlayer;",
-                        "import net.minecraft.server.level.ServerPlayer;\nimport it.unimi.dsi.fastutil.floats.FloatConsumer;")
-          )
-
-          # 2. TerrainSlabRenderer.java: OverlayTexture is in .texture package
-          patch("src/main/java/com/unboundfist/client/fx/script/TerrainSlabRenderer.java", lambda s:
-              s.replace("import net.minecraft.client.renderer.OverlayTexture;",
-                        "import net.minecraft.client.renderer.texture.OverlayTexture;")
-          )
-
-          # 3. VillagerDiscounts.java: ItemStack uses getCount() instead of count()
-          patch("src/main/java/com/unboundfist/mod/flavor/VillagerDiscounts.java", lambda s:
-              s.replace("offer.getBaseCostA().count()", "offer.getBaseCostA().getCount()")
-          )
-
-          # 4 & 5. TechniqueRunner & HeroService: NeoForge 1.21.1 Registry uses get(id) instead of getValue(id)
-          for f in [
-              "src/main/java/com/unboundfist/mod/technique/TechniqueRunner.java",
-              "src/main/java/com/unboundfist/mod/hero/HeroService.java",
-          ]:
-              patch(f, lambda s: s.replace("ModRegistries.techniques().getValue(id)", "ModRegistries.techniques().get(id)"))
-
-          # 6. AfterimageRenderer.java: 1.21.1 uses getSkin().texture()
-          patch("src/main/java/com/unboundfist/client/anim/AfterimageRenderer.java", lambda s:
-              s.replace("player.getSkinTextureLocation()", "player.getSkin().texture()")
-          )
-
-          # 7. FirstPersonFist.java: 1.21.1 uses getSkin().model()
-          patch("src/main/java/com/unboundfist/client/anim/FirstPersonFist.java", lambda s:
-              s.replace("getSkinMap().get(acp.getModelName())", "getSkinMap().get(acp.getSkin().model())")
-          )
-
-          # 8. SoundLayers.java: stopped is private in AbstractTickableSoundInstance
-          patch("src/main/java/com/unboundfist/client/fx/SoundLayers.java", lambda s:
-              s.replace("if (this.stopped)", "if (this.isStopped())")
-          )
-
-          # 9. FxRenderTypes.java: cannot hide public RenderType.translucent() with package-private method
-          patch("src/main/java/com/unboundfist/client/fx/FxRenderTypes.java", lambda s:
-              s.replace("static RenderType translucent()", "public static RenderType translucent()")
-          )
-
-          # 10. DebrisShardParticle.java: spin cannot be final if modified in tick()
-          patch("src/main/java/com/unboundfist/client/fx/particle/DebrisShardParticle.java", lambda s:
-              re.sub(r"\bfinal\s+(float\s+spin\b)", r"\1", s)
-          )
-          EOF
-
-      - name: Build Mod JAR
-        working-directory: ./unboundfist
-        run: |
-          chmod +x gradlew
-          set +e
-          ./gradlew --console=plain build > out.txt 2>&1
-          code=$?
-          grep -A 3 -E "error:|Could not|went wrong|BUILD" out.txt | head -n 200 > errors.txt
-          {
-            echo '```text'
-            cat errors.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit $code
-
-      - name: Upload Build Logs (even if failed)
-        if: always()
+          set -o pipefail
+          gradle build --no-daemon --stacktrace 2>&1 | tee build.log
+      - name: Show only the errors
+        if: failure()
+        working-directory: work/onepunch
+        run: grep -E -A3 "error:|FAILURE|What went wrong" build.log | head -80
+      - name: Upload the jar
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs
-          path: unboundfist/out.txt
-
-      - name: Upload Compiled JAR
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: UnboundFist-Mod-JAR
-          path: |
-            unboundfist/build/libs/*.jar
-            !unboundfist/build/libs/*-sources.jar
-            !unboundfist/build/libs/*-dev.jar
+          name: onepunch-jar
+          path: work/onepunch/build/libs/*.jar
+          if-no-files-found: error
