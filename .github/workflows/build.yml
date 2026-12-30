@@ -8,7 +8,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unzip the project
-        run: unzip -o -q onepunch.zip -d work
+        run: |
+          # any file name works: use the zip holding the highest One Punch version
+          newest=$(for z in *.zip; do
+            v=$(unzip -p "$z" onepunch/build.gradle 2>/dev/null | sed -n "s/^version = '\(.*\)'.*/\1/p")
+            if [ -n "$v" ]; then printf '%s\t%s\n' "$v" "$z"; fi
+          done | sort -V | tail -n 1 | cut -f2)
+          if [ -z "$newest" ]; then echo "No One Punch zip in the repository"; exit 1; fi
+          echo "Building from $newest"
+          unzip -o -q "$newest" -d work
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,12 +25,13 @@ jobs:
         with:
           gradle-version: '8.14.3'
       - name: Build the jar
+        id: build
         working-directory: work/onepunch
         run: |
           set -o pipefail
           gradle build --no-daemon --stacktrace 2>&1 | tee build.log
       - name: Show only the errors
-        if: failure()
+        if: failure() && steps.build.outcome == 'failure'
         working-directory: work/onepunch
         run: grep -E -A3 "error:|FAILURE|What went wrong" build.log | head -80
       - name: Upload the jar
